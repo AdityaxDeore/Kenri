@@ -4,6 +4,7 @@ import { createClient, type Session, type SupabaseClient } from "@supabase/supab
 import { useEffect, useState, type FormEvent } from "react";
 import { workspaceKey } from "../../lib/cloud-programs";
 import type { BulkSchemeRow } from "../../lib/byok-ai";
+import { changeMemberView, fetchMemberPage, memberPageSize, type MemberView } from "../../lib/workspace-members";
 import { Icon } from "../ui-icon";
 import { WorkspaceAccount } from "./workspace-account";
 import { WorkspaceTools } from "./workspace-tools";
@@ -53,7 +54,6 @@ const actionLabels: Record<Action, string> = {
 const roleOptions = Object.keys(roles) as Role[];
 const queueStatuses = Object.keys(statuses) as Status[];
 const queuePageSize = 20;
-const memberPageSize = 25;
 const isAdmin = (role: Role | undefined) => role === "admin" || role === "master_admin";
 const canWithdraw = (role: Role | undefined) => role === "moderator" || isAdmin(role);
 type TextField = Exclude<keyof Proposal, "id" | "author_id" | "status" | "version" | "questions_spec" | "rulepack_spec">;
@@ -133,10 +133,10 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
 }) {
   const [member, setMember] = useState<Member>();
   const [members, setMembers] = useState<Member[]>([]);
-  const [memberPage, setMemberPage] = useState(0);
+  const [memberView, setMemberView] = useState<MemberView<Role>>({ search: "", role: "", page: 0 });
+  const [memberSearchInput, setMemberSearchInput] = useState("");
   const [memberCount, setMemberCount] = useState(0);
-  const [memberSearch, setMemberSearch] = useState("");
-  const [memberRoleFilter, setMemberRoleFilter] = useState<Role | "">("");
+  const [memberMatches, setMemberMatches] = useState(0);
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [outsideQueue, setOutsideQueue] = useState<Proposal | null>(null);
   const [events, setEvents] = useState<Event[]>([]);
@@ -195,14 +195,14 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
       if (staged.error) setError(staged.error.message);
       else setInbox(staged.data as Candidate[]);
       if (isAdmin(current.role)) {
-        const first = memberPage * memberPageSize;
-        const people = await client.from("workspace_members").select("id,display_name,role", { count: "exact" })
-          .order("display_name").order("id").range(first, first + memberPageSize - 1);
+        const people = await fetchMemberPage<Member>(client, memberView);
         if (!active) return;
         if (people.error) setError(people.error.message);
         else {
-          setMembers(people.data as Member[]);
-          setMemberCount(people.count ?? 0);
+          setMembers(people.data);
+          setMemberMatches(people.count ?? 0);
+          // The tab label shows everyone, so only an unfiltered query updates it.
+          if (!memberView.search.trim() && !memberView.role) setMemberCount(people.count ?? 0);
         }
       }
       if (current.role === "master_admin") {
@@ -217,7 +217,13 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
     }
     void load();
     return () => { active = false; };
-  }, [client, filter, memberPage, page, refresh, selected]);
+  }, [client, filter, memberView, page, refresh, selected]);
+
+  useEffect(() => {
+    // Wait for a pause in typing so each keystroke does not send its own query.
+    const timer = setTimeout(() => setMemberView((view) => changeMemberView(view, { search: memberSearchInput })), 300);
+    return () => clearTimeout(timer);
+  }, [memberSearchInput]);
 
   useEffect(() => {
     let active = true;
@@ -598,20 +604,17 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
           </div>
           <div className="filters">
             <label>Search members
-              <input type="search" value={memberSearch} onChange={(e) => setMemberSearch(e.target.value)} placeholder="Filter by display name…" />
+              <input type="search" value={memberSearchInput} maxLength={80} onChange={(e) => setMemberSearchInput(e.target.value)} placeholder="Filter by display name…" />
             </label>
             <label>Filter by role
-              <select value={memberRoleFilter} onChange={(e) => setMemberRoleFilter(e.target.value as Role | "")}>
+              <select value={memberView.role} onChange={(e) => setMemberView((view) => changeMemberView(view, { role: e.target.value as Role | "" }))}>
                 <option value="">All roles</option>
                 {roleOptions.map((role) => <option key={role} value={role}>{roles[role].label}</option>)}
               </select>
             </label>
           </div>
-          {members.filter((person) => {
-            const matchesName = !memberSearch.trim() || person.display_name.toLowerCase().includes(memberSearch.trim().toLowerCase());
-            const matchesRole = !memberRoleFilter || person.role === memberRoleFilter;
-            return matchesName && matchesRole;
-          }).map((person) => (
+          {members.length === 0 && (memberView.search.trim() || memberView.role) && <p role="status">No members match these filters.</p>}
+          {members.map((person) => (
             <form key={`${person.id}-${person.role}`} onSubmit={(event) => {
               event.preventDefault();
               const role = new FormData(event.currentTarget).get("role");
@@ -628,9 +631,9 @@ function Dashboard({ client, pendingProgram, onClearProgram }: {
               </>}
             </form>
           ))}
-          {(memberPage > 0 || memberCount > memberPageSize) && <div className="actions workspace-pagination" aria-label="Member pagination">
-            <button className="secondary" type="button" disabled={busy || memberPage === 0} onClick={() => setMemberPage(memberPage - 1)}>Previous members</button>
-            <button className="secondary" type="button" disabled={busy || (memberPage + 1) * memberPageSize >= memberCount} onClick={() => setMemberPage(memberPage + 1)}>Next members</button>
+          {(memberView.page > 0 || memberMatches > memberPageSize) && <div className="actions workspace-pagination" aria-label="Member pagination">
+            <button className="secondary" type="button" disabled={busy || memberView.page === 0} onClick={() => setMemberView((view) => ({ ...view, page: view.page - 1 }))}>Previous members</button>
+            <button className="secondary" type="button" disabled={busy || (memberView.page + 1) * memberPageSize >= memberMatches} onClick={() => setMemberView((view) => ({ ...view, page: view.page + 1 }))}>Next members</button>
           </div>}
         </section>
       {member?.role === "master_admin" && (
