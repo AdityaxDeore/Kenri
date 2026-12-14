@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
+  loadCachedCatalogSearch,
+  saveCachedCatalogSearch,
   searchLivePrograms,
   programDetailHref,
   saveProgramHref,
@@ -50,11 +52,13 @@ const [facets, setFacets] =
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [cloudError, setCloudError] = useState(false);
-  const [moreError, setMoreError] = useState(false);
+  const [usingCachedFallback, setUsingCachedFallback] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
+  const [moreError, setMoreError] = useState(false);
 
   const grid = useRef<HTMLUListElement>(null);
   const nextFocus = useRef<number | null>(null);
+  const forceRefresh = useRef(false);
 
   const activeRequest =
     useRef<AbortController | null>(null);
@@ -67,7 +71,16 @@ const [facets, setFacets] =
     setLoading(true);
     setLoadingMore(false);
     setCloudError(false);
+    setUsingCachedFallback(false);
     setMoreError(false);
+  }
+
+  function retrySearch() {
+    activeRequest.current?.abort("retry");
+    forceRefresh.current = true;
+    setLoadingMore(false);
+    setMoreError(false);
+    setRetryTick((previous) => previous + 1);
   }
 
   // Restore filters from the URL.
@@ -91,32 +104,46 @@ const [facets, setFacets] =
   useEffect(() => {
     if (!ready) return;
 
+    const refresh = forceRefresh.current;
+    forceRefresh.current = false;
     const controller = new AbortController();
     activeRequest.current = controller;
 
     setLoading(true);
     setCloudError(false);
+    setUsingCachedFallback(false);
+
+    const searchParams = {
+      query: filters.query,
+      region: filters.region,
+      category: filters.category,
+      hasCheck: filters.checksOnly,
+      limit: pageSize,
+    };
 
     const timer = window.setTimeout(() => {
-      void searchLivePrograms(
-        {
-          query: filters.query,
-          region: filters.region,
-          category: filters.category,
-          hasCheck: filters.checksOnly,
-          limit: pageSize,
-        },
-        controller.signal,
-      )
+      void searchLivePrograms(searchParams, controller.signal, { refresh })
         .then((page) => {
           if (controller.signal.aborted) return;
 
+          if (!page.fromCache) saveCachedCatalogSearch(searchParams, page);
           setResult(page);
           setFacets(page.facets);
+          setUsingCachedFallback(Boolean(page.fromCache));
           setLoading(false);
         })
         .catch(() => {
           if (controller.signal.aborted) return;
+
+          const cached = loadCachedCatalogSearch(searchParams);
+          if (cached) {
+            setResult(cached);
+            setFacets(cached.facets);
+            setUsingCachedFallback(true);
+            setCloudError(false);
+            setLoading(false);
+            return;
+          }
 
           setCloudError(true);
           setLoading(false);
@@ -291,8 +318,30 @@ setFacets(page.facets);
       <div className="catalog-results">
         {cloudError && (
           <div className="checker-message" role="alert">
-            <p>Published listings could not load from the database. Check your connection or try again.</p>
-            <button type="button" className="secondary" onClick={() => setRetryTick((n) => n + 1)}>Retry</button>
+            <span>
+              Published listings could not load from the database. Check your connection or workspace configuration.
+            </span>{" "}
+            <button
+              type="button"
+              className="secondary"
+              onClick={retrySearch}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {usingCachedFallback && (
+          <div className="checker-message" role="status">
+            <span>
+              Showing saved catalog listings. Retry to refresh them.
+            </span>{" "}
+            <button
+              type="button"
+              className="secondary"
+              onClick={retrySearch}
+            >
+              Retry
+            </button>
           </div>
         )}
         <div className="popular" role="group" aria-label="Popular support types">
