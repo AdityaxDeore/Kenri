@@ -6,7 +6,42 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any
+from typing import Any, TypedDict
+
+
+class PaginationMeta(TypedDict):
+    total: int
+    page: int
+    per_page: int
+    total_pages: int
+
+
+class SchemeListResponse(TypedDict):
+    data: list[dict[str, Any]]
+    meta: PaginationMeta
+
+
+class Decision(TypedDict, total=False):
+    scheme_id: str
+    version: str
+    status: str
+    as_of: str
+    outcome: str
+    missing_inputs: list[str] | None
+    criteria: list[dict[str, Any]] | None
+    verify: list[dict[str, Any]] | None
+    hints: list[dict[str, Any]]
+    assurance: str
+    rulepack_digest: str
+    decision_digest: str
+
+
+class EvaluateResponse(TypedDict):
+    data: Decision
+
+
+class ScreenResponse(TypedDict):
+    data: list[Decision]
 
 
 class KenriApiError(Exception):
@@ -47,17 +82,21 @@ class KenriClient:
                 err.get("details"),
             ) from exc
 
-    def list_schemes(self, jurisdiction: str = "", category: str = "", q: str = "", page: int = 1, per_page: int = 20) -> Any:
+    def list_schemes(self, jurisdiction: str = "", category: str = "", q: str = "", page: int = 1, per_page: int = 20) -> SchemeListResponse:
         params = urllib.parse.urlencode(
-            {k: v for k, v in {"jurisdiction": jurisdiction, "category": category, "q": q, "page": page, "per_page": per_page}.items() if v}
+            {
+                k: v
+                for k, v in {"jurisdiction": jurisdiction, "category": category, "q": q, "page": page, "per_page": per_page}.items()
+                if v is not None and v != ""
+            }
         )
         return self._request(f"/v1/schemes?{params}" if params else "/v1/schemes")
 
     def get_scheme_versions(self, scheme_id: str) -> Any:
         return self._request(f"/v1/schemes/{urllib.parse.quote(scheme_id, safe='')}/versions")
 
-    def evaluate(self, rulepack: dict[str, Any], inputs: dict[str, Any], as_of: str) -> Any:
+    def evaluate(self, rulepack: dict[str, Any], inputs: dict[str, Any], as_of: str) -> EvaluateResponse:
         return self._request("/v1/evaluate", method="POST", payload={"rulepack": rulepack, "inputs": inputs, "as_of": as_of})
 
-    def screen(self, rulepacks: list[dict[str, Any]], inputs: dict[str, Any], as_of: str) -> Any:
+    def screen(self, rulepacks: list[dict[str, Any]], inputs: dict[str, Any], as_of: str) -> ScreenResponse:
         return self._request("/v1/screen", method="POST", payload={"rulepacks": rulepacks, "inputs": inputs, "as_of": as_of})

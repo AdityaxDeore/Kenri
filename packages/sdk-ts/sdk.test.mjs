@@ -96,3 +96,36 @@ test('generatePacket surfaces the documented 501 as KenriApiError', async () => 
     (err) => err instanceof KenriApiError && err.status === 501 && err.code === 'packet_generation_unavailable',
   );
 });
+
+test('a non-JSON error body is still a KenriApiError, not a SyntaxError', async () => {
+  const mockFetch = async () => ({
+    ok: false,
+    status: 502,
+    statusText: 'Bad Gateway',
+    json: async () => { throw new SyntaxError('Unexpected token < in JSON'); },
+  });
+  const client = new KenriClient('http://localhost:8080', mockFetch);
+  await assert.rejects(
+    () => client.listSchemes(),
+    (err) => err instanceof KenriApiError && err.status === 502 && err.code === 'unknown_error',
+  );
+});
+
+test('requests abort after timeoutMs', async () => {
+  const mockFetch = (url, opts) => new Promise((resolve, reject) => {
+    opts.signal.addEventListener('abort', () => reject(new Error('aborted')));
+  });
+  const client = new KenriClient('http://localhost:8080', mockFetch, { timeoutMs: 10 });
+  await assert.rejects(() => client.listSchemes(), /aborted/);
+});
+
+test('a caller AbortSignal still aborts the request', async () => {
+  const mockFetch = (url, opts) => new Promise((resolve, reject) => {
+    opts.signal.addEventListener('abort', () => reject(new Error('aborted')));
+  });
+  const client = new KenriClient('http://localhost:8080', mockFetch);
+  const controller = new AbortController();
+  const pending = client._request('/v1/schemes', { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(pending, /aborted/);
+});

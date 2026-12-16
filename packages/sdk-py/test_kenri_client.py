@@ -52,5 +52,13 @@ class KenriClientErrorTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "unknown_error")
 
 
+class KenriClientQueryTests(unittest.TestCase):
+    def test_zero_valued_params_are_preserved(self):
+        client = KenriClient("http://localhost")
+        client._request = lambda path, method="GET", payload=None: path  # type: ignore[method-assign]
+        self.assertEqual(client.list_schemes(page=0, per_page=0), "/v1/schemes?page=0&per_page=0")
+        self.assertEqual(client.list_schemes(jurisdiction="IN"), "/v1/schemes?jurisdiction=IN&page=1&per_page=20")
+
+
 if __name__ == "__main__":
     unittest.main()
