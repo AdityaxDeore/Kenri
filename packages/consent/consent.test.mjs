@@ -138,3 +138,39 @@ test('receipts preserve own __proto__ properties in canonical signature', async 
   };
   assert.equal(await verifyReceipt(kp.publicKey, tampered), false);
 });
+
+test('verifyReceipt returns false on a malformed base64 signature instead of throwing', async () => {
+  const kp = await generateReceiptKeyPair();
+  const receipt = await signReceipt(kp.privateKey, { scope: ['dob'], issued_at: '2026-12-02T00:00:00Z' });
+  assert.equal(await verifyReceipt(kp.publicKey, { ...receipt, signature: '!!!not-base64!!!' }), false);
+});
+
+test('MockClaimProvider rejects expired receipts and out-of-scope fields', async () => {
+  const kp = await generateReceiptKeyPair();
+  const provider = new MockClaimProvider();
+  const expired = await signReceipt(kp.privateKey, {
+    scope: ['annual_family_income'],
+    issued_at: '2020-01-01T00:00:00Z',
+    expires_at: '2020-06-01T00:00:00Z',
+  });
+  await assert.rejects(
+    () => provider.request(['annual_family_income'], expired, kp.publicKey, {}),
+    /expired/,
+  );
+  const receipt = await signReceipt(kp.privateKey, {
+    scope: ['annual_family_income'],
+    issued_at: '2026-12-02T00:00:00Z',
+    expires_at: '2999-01-01T00:00:00Z',
+  });
+  await assert.rejects(
+    () => provider.request(['bank_account'], receipt, kp.publicKey, {}),
+    /outside consent scope/,
+  );
+});
+
+test('national identifier guard ignores 9-digit numbers SSA never issues', () => {
+  for (const s of ['000123456', '666123456', '900123456', '123006789', '123450000']) {
+    assert.equal(looksLikeNationalId(s), null, s);
+  }
+  assert.equal(looksLikeNationalId('123456789'), 'US_SSN');
+});

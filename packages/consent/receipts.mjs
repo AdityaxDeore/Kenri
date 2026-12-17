@@ -57,6 +57,13 @@ export async function verifyReceipt(publicKey, signedReceipt) {
   }
   const canonical = canonicalJson(signedReceipt.payload);
   const data = new TextEncoder().encode(canonical);
-  const sig = base64ToBytes(signedReceipt.signature);
+  let sig;
+  try {
+    sig = base64ToBytes(signedReceipt.signature);
+  } catch {
+    // A malformed signature is simply not valid; don't throw at callers
+    // that only expect a boolean answer.
+    return false;
+  }
   return subtle().verify({ name: 'ECDSA', hash: 'SHA-256' }, publicKey, sig, data);
 }

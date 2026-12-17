@@ -71,11 +71,16 @@ export interface PacketRequest {
   consent: boolean;
 }
 
+export interface KenriClientOptions {
+  /** Per-request timeout in milliseconds; 0 or null disables it. Default 10000. */
+  timeoutMs?: number | null;
+}
+
 export declare class KenriClient {
-  constructor(baseUrl: string, fetchImpl?: typeof fetch);
+  constructor(baseUrl: string, fetchImpl?: typeof fetch, options?: KenriClientOptions);
   baseUrl: string;
   fetch: typeof fetch;
-  _request<T = JsonObject>(path: string, options?: RequestInit): Promise<T>;
+  timeoutMs: number | null;
   listSchemes(params?: SchemeListParams): Promise<SchemeListResponse>;
   /** The API documents no response schema for this route; the body is passed through. */
   getSchemeVersions(id: string): Promise<JsonObject>;
