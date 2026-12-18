@@ -4,6 +4,7 @@ import { VaultPanel } from "./vault-panel";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { displayDate, type Check } from "../../../lib/programs";
 import { ensureWasmEngine, type WasmDecision } from "../../../lib/wasm-engine";
+import { collectEligibilityAnswers, type EligibilityInput } from "../../../lib/eligibility-answers";
 import { Icon } from "../../ui-icon";
 
 const outcomes: Record<WasmDecision["outcome"], string> = {
@@ -14,7 +15,7 @@ const outcomes: Record<WasmDecision["outcome"], string> = {
 };
 const resultLabels = ["Condition not met", "Condition met", "Unknown"];
 
-type Input = { id: string; type: "bool" | "int" | "money"; currency?: string };
+type Input = EligibilityInput;
 type PublishedCheck = {
   rulepack: { id: string; status: string; inputs: Input[] };
   review_due: string;
@@ -103,19 +104,13 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
     }
 
     const form = new FormData(event.currentTarget);
-    const answers: Record<string, number | boolean> = {};
-    for (const { id, type } of published.rulepack.inputs) {
-      const value = form.get(id);
-      if (typeof value !== "string" || !value.trim()) continue;
-      if (type === "int" || type === "money") {
-        const parsed = Number(value);
-        if (!Number.isFinite(parsed)) continue;
-        answers[id] = Math.trunc(parsed);
-      }
-      if (type === "bool" && (value === "yes" || value === "no")) answers[id] = value === "yes";
-    }
 
     try {
+      const answers = collectEligibilityAnswers(
+        published.rulepack.inputs,
+        (id) => form.get(id),
+        check.questions,
+      );
       const result = JSON.parse(window.kenriEvaluate(JSON.stringify(published.rulepack), JSON.stringify(answers), today)) as WasmDecision;
       if (!Object.hasOwn(outcomes, result.outcome)) throw new Error("Invalid outcome");
       setDecision(result);
@@ -149,9 +144,17 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
               <label className="question numeric-question" key={id}>
                 {question.label}{type === "money" ? (currency ? ` (${currency}, whole units)` : " (whole units)") : ""}
                 {question.hint && <small id={hintId}>{question.hint}</small>}
-                <input name={id} type="number" min={question.min} max={question.max} step="1" inputMode="numeric" aria-describedby={hintId} placeholder={type === "money" ? "Enter amount" : "Enter number"} />
+                <input name={id} type="number" min={question.min} max={question.max} step="1" inputMode="numeric" autoComplete="off" aria-describedby={hintId} placeholder={type === "money" ? "Enter amount" : "Enter number"} />
               </label>
             );
+            if (type === "date") return (
+              <label className="question numeric-question" key={id}>
+                {question.label}
+                {question.hint && <small id={hintId}>{question.hint}</small>}
+                <input name={id} type="date" autoComplete="off" aria-describedby={hintId} />
+              </label>
+            );
+            if (type !== "bool") return null;
             return (
               <fieldset className="question" key={id} aria-describedby={hintId}>
                 <legend>{question.label}</legend>
