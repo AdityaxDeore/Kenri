@@ -119,7 +119,7 @@ test('buildPrintablePacketHtml renders a self-contained printable summary (#220)
   assert.match(html, /Enrolment certificate/);
   assert.match(html, /Source: notif, Clause 5\(a\)/);
   assert.match(html, /href="https:\/\/example\.gov\.in\/notification"/);
-  assert.ok(!/<script|<link[^>]+href=|src=/.test(html), 'summary must not load external resources');
+  assert.ok(!/<(script|link|img|iframe)\b/i.test(html) && !/\ssrc\s*=/i.test(html), 'summary must not load external resources');
 });
 
 test('buildPrintablePacketHtml escapes scheme and decision metadata (#220)', () => {
