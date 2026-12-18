@@ -696,3 +696,73 @@ func TestSchemesPaginationDoesNotOverflow(t *testing.T) {
 		t.Fatal("expected an empty JSON array")
 	}
 }
+
+func TestHealthReadyMetricsEndpoints(t *testing.T) {
+	metrics := &Metrics{}
+	metrics.TotalRequests.Add(7)
+	mux := NewMuxWithMetrics(metrics, "../../rulepacks")
+	for path, want := range map[string]int{"/healthz": 200, "/readyz": 200, "/metrics": 200} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != want {
+			t.Fatalf("%s: got %d, want %d (%s)", path, rec.Code, want, rec.Body.String())
+		}
+		if path == "/metrics" && !strings.Contains(rec.Body.String(), "kenri_http_requests_total 7") {
+			t.Fatalf("/metrics missing counter: %s", rec.Body.String())
+		}
+	}
+	broken := NewMux(t.TempDir())
+	rec := httptest.NewRecorder()
+	broken.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("readyz broken catalog: got %d, want 503", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	broken.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/schemes", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("schemes broken catalog: got %d, want 503 (no silent fallback)", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	broken.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("healthz should stay up: got %d", rec.Code)
+	}
+}
+
+func TestLoadCatalogErrorsInsteadOfFallback(t *testing.T) {
+	if _, err := loadCatalog(t.TempDir()); err == nil {
+		t.Fatal("empty catalog must error, not fall back to defaults")
+	}
+	catalog, err := loadCatalog("../../rulepacks")
+	if err != nil || len(catalog) == 0 {
+		t.Fatalf("real catalog: %v entries, err %v", len(catalog), err)
+	}
+	for _, entry := range catalog {
+		if len(entry.Versions) == 0 {
+			t.Fatalf("entry %s has no versions from rpfile.Load", entry.ID)
+		}
+	}
+}
+
+func TestEvaluateValidAndBodyLimit(t *testing.T) {
+	mux := NewMux("../../rulepacks")
+	payload := `{"as_of":"2026-06-01","inputs":{"enrolled":true},"rulepack":{"schema_version":1,"id":"in.example.merit-scholarship","version":"0.2.0","status":"draft","jurisdiction":"IN","authority":"Example","effective":{"from":"2026-04-01"},"inputs":[],"criteria":[{"id":"enrolled","kind":"require","when":"enrolled","source":"notif","clause":"3(c)"}]}}`
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/evaluate", strings.NewReader(payload)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "eligible") {
+		t.Fatalf("valid evaluate: got %d %s", rec.Code, rec.Body.String())
+	}
+	big := strings.NewReader(strings.Repeat(" ", maxBodyBytes+1))
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/evaluate", big))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("oversized body: got %d, want 400", rec.Code)
+	}
+}
+
+func TestNewServerTimeouts(t *testing.T) {
+	srv := newServer(":0", http.NotFoundHandler())
+	if srv.ReadHeaderTimeout == 0 || srv.ReadTimeout == 0 || srv.WriteTimeout == 0 || srv.IdleTimeout == 0 {
+		t.Fatalf("all timeouts must be set: %+v", srv)
+	}
+}
