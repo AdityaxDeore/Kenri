@@ -150,6 +150,11 @@ func toInt64(v any) (int64, bool) {
 		return n, true
 	case float64:
 		return int64(n), true
+	case Decimal:
+		if n.Normalize().Scale == 0 {
+			return n.Normalize().Scaled, true
+		}
+		return 0, false
 	default:
 		return 0, false
 	}
