@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"sort"
 	"strconv"
@@ -83,6 +84,22 @@ func (c *evalCtx) eval(n *exprNode) (k3Val, error) {
 		}
 		if !v.known {
 			return unknownVal(v.deps), nil
+		}
+		if n.op == "-" {
+			if d, ok := v.val.(Decimal); ok {
+				neg, err := d.Neg()
+				if err != nil {
+					return k3Val{}, err
+				}
+				return knownVal(neg, v.deps), nil
+			}
+			if iv, ok := toInt64(v.val); ok {
+				if iv == math.MinInt64 {
+					return k3Val{}, fmt.Errorf("unary minus overflow")
+				}
+				return knownVal(-iv, v.deps), nil
+			}
+			return k3Val{}, fmt.Errorf("unary - expects a number")
 		}
 		b, ok := v.val.(bool)
 		if !ok {
@@ -168,6 +185,20 @@ func (c *evalCtx) evalBinary(n *exprNode) (k3Val, error) {
 
 	switch n.op {
 	case "+", "-", "*", "/":
+		if _, isDec := lv.val.(Decimal); isDec {
+			res, err := decimalArith(n.op, lv.val, rv.val)
+			if err != nil {
+				return k3Val{}, err
+			}
+			return knownVal(res, lv.deps, rv.deps), nil
+		}
+		if _, isDec := rv.val.(Decimal); isDec {
+			res, err := decimalArith(n.op, lv.val, rv.val)
+			if err != nil {
+				return k3Val{}, err
+			}
+			return knownVal(res, lv.deps, rv.deps), nil
+		}
 		li, lok := toInt64(lv.val)
 		ri, rok := toInt64(rv.val)
 		if !lok || !rok {
@@ -301,20 +332,33 @@ func (c *evalCtx) evalCall(n *exprNode) (k3Val, error) {
 		if len(vals) == 0 {
 			return k3Val{}, fmt.Errorf("%s expects at least 1 argument", n.op)
 		}
-		best, ok := toInt64(vals[0].val)
+		best, ok := toDecimal(vals[0].val)
+		if !ok {
+			// Preserve the old float-input behaviour for min/max.
+			if iv, iok := toInt64(vals[0].val); iok {
+				best, ok = decimalFromInt(iv), true
+			}
+		}
 		if !ok {
 			return k3Val{}, fmt.Errorf("%s expects numbers", n.op)
 		}
+		bestVal := vals[0].val
 		for _, v := range vals[1:] {
-			cur, ok := toInt64(v.val)
-			if !ok {
+			cur, cok := toDecimal(v.val)
+			if !cok {
+				if iv, iok := toInt64(v.val); iok {
+					cur, cok = decimalFromInt(iv), true
+				}
+			}
+			if !cok {
 				return k3Val{}, fmt.Errorf("%s expects numbers", n.op)
 			}
-			if (n.op == "min" && cur < best) || (n.op == "max" && cur > best) {
-				best = cur
+			cmp := CompareDecimal(cur, best)
+			if (n.op == "min" && cmp < 0) || (n.op == "max" && cmp > 0) {
+				best, bestVal = cur, v.val
 			}
 		}
-		return knownVal(best, used), nil
+		return knownVal(bestVal, used), nil
 	case "count":
 		if len(vals) != 1 {
 			return k3Val{}, fmt.Errorf("count expects 1 list argument")
@@ -451,6 +495,22 @@ func daysInMonth(y, m int) int {
 }
 
 func compareValues(a, b any) (int, bool) {
+	if _, isDec := a.(Decimal); isDec {
+		if da, aok := toDecimal(a); aok {
+			if db, bok := toDecimal(b); bok {
+				return CompareDecimal(da, db), true
+			}
+		}
+		return 0, false
+	}
+	if _, isDec := b.(Decimal); isDec {
+		if da, aok := toDecimal(a); aok {
+			if db, bok := toDecimal(b); bok {
+				return CompareDecimal(da, db), true
+			}
+		}
+		return 0, false
+	}
 	if ai, aok := toInt64(a); aok {
 		if bi, bok := toInt64(b); bok {
 			switch {
