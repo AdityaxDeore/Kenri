@@ -60,10 +60,74 @@ paths:
       responses:
         "200":
           description: Scheme version list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [scheme_id, versions]
+                    properties:
+                      scheme_id:
+                        type: string
+                        example: in.example.merit-scholarship
+                      versions:
+                        type: array
+                        items:
+                          type: string
+                        example: ["0.1.0", "0.2.0"]
         "404":
           $ref: "#/components/responses/ErrorResponse"
         "429":
           $ref: "#/components/responses/RateLimitedResponse"
+  /healthz:
+    get:
+      summary: Liveness probe
+      responses:
+        "200":
+          description: Process is up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: ok }
+  /readyz:
+    get:
+      summary: Readiness probe (catalog load state)
+      responses:
+        "200":
+          description: Catalog loaded and ready
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, schemes]
+                properties:
+                  status: { type: string, const: ready }
+                  schemes: { type: integer }
+        "503":
+          description: Catalog failed to load
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: not_ready }
+  /metrics:
+    get:
+      summary: Payload-free Prometheus metrics
+      responses:
+        "200":
+          description: Prometheus text exposition
+          content:
+            text/plain:
+              schema:
+                type: string
   /v1/evaluate:
     post:
       summary: Evaluate eligibility for a single scheme

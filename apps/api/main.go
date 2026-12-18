@@ -1,15 +1,19 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/SynthReaper/Kenri/packages/engine"
@@ -61,68 +65,65 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	})
 }
 
-func defaultCatalog() []SchemeEntry {
-	return []SchemeEntry{
-		{
-			ID:           "in.example.merit-scholarship",
-			Jurisdiction: "IN",
-			Authority:    "Example Education Board (synthetic)",
-			Categories:   []string{"scholarship", "education"},
-			Versions:     []string{"0.2.0"},
-		},
+// loadCatalog builds the scheme catalog from the rulepacks under root via
+// rpfile.Load, enriched with categories from each sibling scheme.yaml via
+// rpfile.LoadScheme. A broken or empty catalog is an error: there is no
+// silent fallback to invented entries.
+func loadCatalog(root string) ([]SchemeEntry, error) {
+	files, err := rpfile.FindRulepacks(root)
+	if err != nil {
+		return nil, fmt.Errorf("find catalog rulepacks: %w", err)
 	}
-}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("no rulepacks found in catalog %q", root)
+	}
+	sort.Strings(files)
 
-func loadCatalog(root string) []SchemeEntry {
-	var out []SchemeEntry
-	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || d.Name() != "scheme.yaml" {
-			return nil
-		}
-		raw, err := os.ReadFile(p)
+	byID := map[string]*SchemeEntry{}
+	var order []string
+	for _, path := range files {
+		doc, err := rpfile.Load(path)
 		if err != nil {
-			return nil
+			return nil, fmt.Errorf("load catalog rulepack %s: %w", path, err)
 		}
-		var entry SchemeEntry
-		inCats := false
-		for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
-			tr := strings.TrimSpace(line)
-			if tr == "" || strings.HasPrefix(tr, "#") {
-				continue
-			}
-			if !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
-				inCats = false
-				k, v, _ := strings.Cut(tr, ":")
-				v = strings.TrimSpace(v)
-				switch strings.TrimSpace(k) {
-				case "id":
-					entry.ID = v
-				case "jurisdiction":
-					entry.Jurisdiction = v
-				case "authority":
-					entry.Authority = v
-				case "categories":
-					inCats = true
+		rp := doc.Rulepack
+		if rp.ID == "" {
+			return nil, fmt.Errorf("catalog rulepack %s missing id", path)
+		}
+		entry, ok := byID[rp.ID]
+		if !ok {
+			entry = &SchemeEntry{ID: rp.ID, Jurisdiction: rp.Jurisdiction, Authority: rp.Authority}
+			byID[rp.ID] = entry
+			order = append(order, rp.ID)
+			if scheme, err := rpfile.LoadScheme(filepath.Join(filepath.Dir(path), "scheme.yaml")); err == nil && scheme.ID == rp.ID {
+				entry.Categories = scheme.Categories
+				if entry.Authority == "" {
+					entry.Authority = scheme.Authority
 				}
-			} else if inCats && strings.HasPrefix(tr, "- ") {
-				entry.Categories = append(entry.Categories, strings.TrimSpace(strings.TrimPrefix(tr, "- ")))
-			}
-		}
-		if entry.ID != "" {
-			dirEntries, _ := os.ReadDir(filepath.Dir(p))
-			for _, de := range dirEntries {
-				if !de.IsDir() && strings.HasSuffix(de.Name(), ".yaml") && de.Name() != "scheme.yaml" {
-					entry.Versions = append(entry.Versions, strings.TrimSuffix(de.Name(), ".yaml"))
+				if entry.Jurisdiction == "" {
+					entry.Jurisdiction = scheme.Jurisdiction
 				}
 			}
-			out = append(out, entry)
 		}
-		return nil
-	})
-	if len(out) == 0 {
-		return defaultCatalog()
+		if rp.Version != "" {
+			entry.Versions = append(entry.Versions, rp.Version)
+		}
 	}
-	return out
+
+	out := make([]SchemeEntry, 0, len(order))
+	for _, id := range order {
+		entry := byID[id]
+		sort.Strings(entry.Versions)
+		if entry.Categories == nil {
+			entry.Categories = []string{}
+		}
+		if entry.Versions == nil {
+			entry.Versions = []string{}
+		}
+		out = append(out, *entry)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
 }
 
 // loadSchemeIndex loads the repository rulepacks
@@ -170,17 +171,48 @@ func loadSchemeIndex(root string) (*engine.SchemeIndex, error) {
 
 // NewMux returns the stateless Tier 1 HTTP handler (zero request-body logging).
 func NewMux(catalogRoot ...string) http.Handler {
-	root := "../../rulepacks"
+	return NewMuxWithMetrics(&Metrics{}, catalogRoot...)
+}
+
+// NewMuxWithMetrics is NewMux with caller-owned metrics so /metrics reports
+// the same counters the middleware updates.
+func NewMuxWithMetrics(metrics *Metrics, catalogRoot ...string) http.Handler {
+	root := os.Getenv("KENRI_CATALOG_ROOT")
+	if root == "" {
+		root = "../../rulepacks"
+	}
 	if len(catalogRoot) > 0 && catalogRoot[0] != "" {
 		root = catalogRoot[0]
 	}
-	catalog := loadCatalog(root)
+	catalog, catalogErr := loadCatalog(root)
 
 	schemeIndex, indexErr := loadSchemeIndex(root)
 
 	mux := http.NewServeMux()
 
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+	})
+
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if catalogErr != nil || indexErr != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "not_ready"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ready", "schemes": len(catalog)})
+	})
+
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(metrics.Render()))
+	})
+
 	mux.HandleFunc("GET /v1/schemes", func(w http.ResponseWriter, r *http.Request) {
+		if catalogErr != nil {
+			writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "scheme catalog is unavailable")
+			return
+		}
 		q := r.URL.Query()
 		jur := strings.TrimSpace(q.Get("jurisdiction"))
 		cat := strings.TrimSpace(q.Get("category"))
@@ -255,6 +287,10 @@ func NewMux(catalogRoot ...string) http.Handler {
 	})
 
 	mux.HandleFunc("GET /v1/schemes/{id}/versions", func(w http.ResponseWriter, r *http.Request) {
+		if catalogErr != nil {
+			writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "scheme catalog is unavailable")
+			return
+		}
 		id := r.PathValue("id")
 		for _, s := range catalog {
 			if s.ID == id {
@@ -478,30 +514,72 @@ func NewMux(catalogRoot ...string) http.Handler {
 	return mux
 }
 
-func main() {
-	addr := ":8080"
+// newServer builds the HTTP server with bounded timeouts so slow or
+// stalled clients cannot hold connections open indefinitely.
+func newServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+}
 
+// serve runs srv until ctx is cancelled (SIGINT/SIGTERM in main), then
+// drains in-flight requests with a bounded graceful shutdown.
+func serve(ctx context.Context, srv *http.Server) error {
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ListenAndServe() }()
+	select {
+	case err := <-errCh:
+		if err == http.ErrServerClosed {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			return err
+		}
+		if err := <-errCh; err != http.ErrServerClosed {
+			return err
+		}
+		return nil
+	}
+}
+
+func main() {
+	catalogFlag := flag.String("catalog", "", "rulepack catalog root (overrides KENRI_CATALOG_ROOT)")
+	flag.Parse()
+
+	addr := ":8080"
 	if v := os.Getenv("PORT"); v != "" {
 		addr = ":" + v
 	}
 
+	trusted, err := ParseTrustedProxies(os.Getenv("TRUSTED_PROXY_CIDRS"))
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	metrics := &Metrics{}
-
 	limiter := NewRateLimiter(60)
-
-	handler := WrapWithMiddleware(
-		NewMux(),
+	handler := WrapWithMiddlewareOptions(
+		NewMuxWithMetrics(metrics, *catalogFlag),
 		limiter,
 		metrics,
 		os.Stdout,
+		trusted,
 	)
 
-	log.Printf(
-		"kenri-api listening on %s (stateless, zero body logging)",
-		addr,
-	)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
-	if err := http.ListenAndServe(addr, handler); err != nil {
+	log.Printf("kenri-api listening on %s (stateless, zero body logging)", addr)
+	if err := serve(ctx, newServer(addr, handler)); err != nil {
 		log.Fatal(err)
 	}
 }
