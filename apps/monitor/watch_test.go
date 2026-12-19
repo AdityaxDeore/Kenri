@@ -181,7 +181,9 @@ func TestStaleValidatorsClearedWhen200HasNone(t *testing.T) {
 		}
 		switch hits.Add(1) {
 		case 1:
-			h := http.Header{"Content-Type": {"text/plain"}, "ETag": {`"v1"`}}
+			h := http.Header{}
+			h.Set("Content-Type", "text/plain")
+			h.Set("ETag", `"v1"`)
 			return response(200, "v1", h), nil
 		case 2:
 			// Conditional GET, but the page changed and the server no
