@@ -40,7 +40,12 @@ func knownVal(v any, used ...map[string]struct{}) k3Val {
 type evalCtx struct {
 	env     map[string]any
 	derived map[string]*exprNode
-	fuel    int
+	// memo caches derived values for this evaluation only (env is fixed
+	// for its lifetime); active tracks the derived stack so a cycle that
+	// slipped past Compile is an explicit error, not a fuel trip.
+	memo   map[string]k3Val
+	active map[string]bool
+	fuel   int
 }
 
 func (c *evalCtx) eval(n *exprNode) (k3Val, error) {
@@ -57,7 +62,30 @@ func (c *evalCtx) eval(n *exprNode) (k3Val, error) {
 			return knownVal(v, map[string]struct{}{name: {}}), nil
 		}
 		if dNode, ok := c.derived[name]; ok {
-			return c.eval(dNode)
+			if v, hit := c.memo[name]; hit {
+				return v, nil
+			}
+			if c.active[name] {
+				return k3Val{}, fmt.Errorf("derived cycle detected at %q", name)
+			}
+			// evalCtx is also built directly in tests without these
+			// maps; init lazily instead of panicking on assignment.
+			if c.active == nil {
+				c.active = make(map[string]bool)
+			}
+			if c.memo == nil {
+				c.memo = make(map[string]k3Val)
+			}
+			c.active[name] = true
+			v, err := c.eval(dNode)
+			delete(c.active, name)
+			if err != nil {
+				return k3Val{}, err
+			}
+			// Deps must name the derived id's own inputs, not just the
+			// id, so missing-input attribution stays on real inputs.
+			c.memo[name] = v
+			return v, nil
 		}
 		return unknownVal(map[string]struct{}{name: {}}), nil
 	case nodeList:

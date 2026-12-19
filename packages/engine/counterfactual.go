@@ -3,7 +3,8 @@ package engine
 import "sort"
 
 // computeHints runs deterministic single-input counterfactual search over mutable inputs.
-func computeHints(rp *Rulepack, in Inputs, asOf string) []Hint {
+func computeHints(compiled *CompiledRulepack, in Inputs, asOf string) []Hint {
+	rp := compiled.rp
 	var hints []Hint
 	paramVals := make([]int64, 0, len(rp.Parameters))
 	for _, p := range rp.Parameters {
@@ -64,7 +65,7 @@ func computeHints(rp *Rulepack, in Inputs, asOf string) []Hint {
 				cloned[k] = v
 			}
 			cloned[spec.ID] = cand.val
-			dec, err := Evaluate(rp, cloned, asOf, Options{IncludeHints: false})
+			dec, err := compiled.Evaluate(cloned, asOf, Options{IncludeHints: false})
 			if err == nil && dec.Outcome == OutcomeEligible {
 				hints = append(hints, Hint{
 					Field:      spec.ID,

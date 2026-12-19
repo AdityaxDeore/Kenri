@@ -97,6 +97,12 @@ type Inputs map[string]any
 // Options configures Evaluate behavior.
 type Options struct {
 	IncludeHints bool
+	// Provenances maps input ids to how each value was obtained
+	// (self_declared, document_extracted, partially_verified,
+	// issuer_verified, verified). Decision.Assurance is the weakest link
+	// over the declared inputs actually provided; a provided input with
+	// no entry counts as self_declared.
+	Provenances map[string]string `json:"provenances,omitempty"`
 }
 
 // CriterionResult records the evaluated truth value of one criterion.
