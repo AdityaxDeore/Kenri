@@ -97,9 +97,8 @@ func (c *CompiledRulepack) Digest() string { return c.digest }
 // evaluation fuel limit to trip at runtime.
 func (c *CompiledRulepack) checkDerivedCycles() error {
 	const (
-		unvisited = 0
-		visiting  = 1
-		done      = 2
+		visiting = 1
+		done     = 2
 	)
 	state := make(map[string]int, len(c.derived))
 	var stack []string

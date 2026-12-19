@@ -306,3 +306,28 @@ func TestOpenFiscaPersonConflictPropagates(t *testing.T) {
 		t.Fatalf("expected conflict error, got %v", err)
 	}
 }
+
+func TestEvalCtxDerivedWithoutMemoMaps(t *testing.T) {
+	// evalCtx built directly (as several tests do) has nil memo/active;
+	// evaluating a derived ident must not panic on map assignment.
+	node, err := parseExpr("n + 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ident, err := parseExpr("d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := &evalCtx{
+		env:     map[string]any{"n": 1},
+		derived: map[string]*exprNode{"d": node},
+	}
+	kv, err := ctx.eval(ident)
+	if err != nil || kv.val == nil {
+		t.Fatalf("derived eval = %v, %+v", err, kv)
+	}
+	// Second eval hits the lazily-created memo.
+	if _, err := ctx.eval(ident); err != nil {
+		t.Fatal(err)
+	}
+}

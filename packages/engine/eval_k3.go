@@ -68,14 +68,19 @@ func (c *evalCtx) eval(n *exprNode) (k3Val, error) {
 			if c.active[name] {
 				return k3Val{}, fmt.Errorf("derived cycle detected at %q", name)
 			}
+			// evalCtx is also built directly in tests without these
+			// maps; init lazily instead of panicking on assignment.
+			if c.active == nil {
+				c.active = make(map[string]bool)
+			}
+			if c.memo == nil {
+				c.memo = make(map[string]k3Val)
+			}
 			c.active[name] = true
 			v, err := c.eval(dNode)
 			delete(c.active, name)
 			if err != nil {
 				return k3Val{}, err
-			}
-			if c.memo == nil {
-				c.memo = make(map[string]k3Val)
 			}
 			// Deps must name the derived id's own inputs, not just the
 			// id, so missing-input attribution stays on real inputs.
