@@ -182,14 +182,19 @@ func (f *Fetcher) FetchDigest(ctx context.Context, rawURL string) (string, error
 		sum := sha256.Sum256(body)
 		digest = hex.EncodeToString(sum[:])
 	}
-	if etag, lm := resp.Header.Get("ETag"), resp.Header.Get("Last-Modified"); etag != "" || lm != "" {
-		f.mu.Lock()
+	etag, lm := resp.Header.Get("ETag"), resp.Header.Get("Last-Modified")
+	f.mu.Lock()
+	if etag != "" || lm != "" {
 		if f.validators == nil {
 			f.validators = map[string]validatorEntry{}
 		}
 		f.validators[rawURL] = validatorEntry{etag: etag, lastModified: lm, digest: digest}
-		f.mu.Unlock()
+	} else {
+		// A 200 with no validators supersedes any cached entry; keeping
+		// it would let a later 304 return the stale digest.
+		delete(f.validators, rawURL)
 	}
+	f.mu.Unlock()
 	return digest, nil
 }
 

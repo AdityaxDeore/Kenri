@@ -171,3 +171,52 @@ func TestCheckURLsPoolDedupOrderAndErrors(t *testing.T) {
 		t.Fatalf("fetch calls = %d, want 3", f.calls.Load())
 	}
 }
+
+func TestStaleValidatorsClearedWhen200HasNone(t *testing.T) {
+	var hits atomic.Int32
+	f := NewFetcher([]string{"example.gov.in"})
+	f.Client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/robots.txt" {
+			return response(404, "", nil), nil
+		}
+		switch hits.Add(1) {
+		case 1:
+			h := http.Header{"Content-Type": {"text/plain"}, "ETag": {`"v1"`}}
+			return response(200, "v1", h), nil
+		case 2:
+			// Conditional GET, but the page changed and the server no
+			// longer sends validators.
+			if req.Header.Get("If-None-Match") != `"v1"` {
+				t.Errorf("second request missing If-None-Match, got %q", req.Header.Get("If-None-Match"))
+			}
+			return response(200, "v2", http.Header{"Content-Type": {"text/plain"}}), nil
+		default:
+			if got := req.Header.Get("If-None-Match"); got != "" {
+				t.Errorf("stale validator sent after validator-less 200: %q", got)
+			}
+			return response(200, "v2", http.Header{"Content-Type": {"text/plain"}}), nil
+		}
+	})
+	for i := 0; i < 3; i++ {
+		if _, err := f.FetchDigest(context.Background(), "https://example.gov.in/page"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, ok := f.Validators("https://example.gov.in/page"); ok {
+		t.Fatal("validators should be cleared after a validator-less 200")
+	}
+}
+
+func TestDiffWatchZeroValueState(t *testing.T) {
+	// A zero-value WatchState (nil Entries) must not panic on assignment.
+	state := &WatchState{}
+	alerts := DiffWatch(state, []Observation{
+		{URL: "https://a.example/new", Digest: strings.Repeat("e", 64), Status: "ok"},
+	}, time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC))
+	if len(alerts) != 1 || alerts[0].Type != AlertNew {
+		t.Fatalf("alerts = %+v, want one new alert", alerts)
+	}
+	if state.Entries["https://a.example/new"].Digest == "" {
+		t.Fatal("baseline entry not recorded")
+	}
+}

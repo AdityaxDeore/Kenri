@@ -121,6 +121,7 @@ func runURLAndRulepackChecks(urlsRaw, rulepacksRaw, allowedHostsRaw, statePath s
 	rulepackPaths := splitCommaSeparated(rulepacksRaw)
 
 	targets := splitCommaSeparated(urlsRaw)
+	rulepackURLs := []string{}
 	reviewDueByURL := map[string]string{}
 	hadRulepackError := false
 	for _, path := range rulepackPaths {
@@ -132,6 +133,7 @@ func runURLAndRulepackChecks(urlsRaw, rulepacksRaw, allowedHostsRaw, statePath s
 		}
 		for _, u := range urlsFromPack {
 			targets = append(targets, u)
+			rulepackURLs = append(rulepackURLs, u)
 			if reviewDue != "" {
 				reviewDueByURL[u] = reviewDue
 			}
@@ -140,7 +142,10 @@ func runURLAndRulepackChecks(urlsRaw, rulepacksRaw, allowedHostsRaw, statePath s
 
 	allowedHostValues := splitCommaSeparated(allowedHostsRaw)
 	if len(allowedHostValues) == 0 {
-		allowedHostValues = sourceHosts(targets)
+		// Only rulepack sources auto-allow their hosts, as before;
+		// explicit --urls still need --allowed-hosts so the allowlist
+		// cannot be widened by the URLs being checked.
+		allowedHostValues = sourceHosts(rulepackURLs)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

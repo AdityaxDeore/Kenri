@@ -112,6 +112,9 @@ type WatchAlert struct {
 // alert but never overwrite the previous digest. A review_due alert fires
 // when the rulepack review deadline is within ReviewWarningDays (or past).
 func DiffWatch(state *WatchState, observations []Observation, now time.Time) []WatchAlert {
+	if state.Entries == nil {
+		state.Entries = map[string]WatchEntry{}
+	}
 	alerts := []WatchAlert{}
 	for _, obs := range observations {
 		prev, tracked := state.Entries[obs.URL]
