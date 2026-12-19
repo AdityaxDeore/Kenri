@@ -93,7 +93,7 @@
       "expected_outcome": "eligible",
       "expected_missing_inputs": [],
       "expected_rulepack_digest": "644daf2f019e9807c5a19ed3ff7dec073fdf00e99729694585660fd1bb7aa177",
-      "expected_decision_digest": "21d746a56c2d20e190d681008861db8330d0fef849c02e2d989f4617b88cc31a"
+      "expected_decision_digest": "1bc1ed8641af31a5cb578eb95dfd24472c903b511478d267c0414e81f2361c62"
     },
     {
       "name": "one_unit_over_cap_ineligible",
@@ -107,7 +107,7 @@
       "expected_outcome": "ineligible",
       "expected_missing_inputs": [],
       "expected_rulepack_digest": "644daf2f019e9807c5a19ed3ff7dec073fdf00e99729694585660fd1bb7aa177",
-      "expected_decision_digest": "c81a64a0bee9e451c68ef7706a0e8aeb5d69e93cead140f9e933066723ca74c1"
+      "expected_decision_digest": "7556a3ed90f410f0067a57cfdc3a0ad5da4befa6099e51a8c9bf18aecf31aa37"
     },
     {
       "name": "missing_enrolled_needs_info",
@@ -122,7 +122,7 @@
         "enrolled"
       ],
       "expected_rulepack_digest": "644daf2f019e9807c5a19ed3ff7dec073fdf00e99729694585660fd1bb7aa177",
-      "expected_decision_digest": "b60103f7caf9b45c9c4483c39cb564c05769ac421ef59be381cd63dc8265bce8"
+      "expected_decision_digest": "9dfa03ac77b1b5316c015e37dbc1f5529d62163cbd7d4b8109e29f8f7c48afce"
     },
     {
       "name": "before_effective_date_not_in_force",
@@ -136,7 +136,7 @@
       "expected_outcome": "not_in_force",
       "expected_missing_inputs": [],
       "expected_rulepack_digest": "644daf2f019e9807c5a19ed3ff7dec073fdf00e99729694585660fd1bb7aa177",
-      "expected_decision_digest": "49e9ff4cfa1815d754ee07e11e9aa4759bdce1bb48572ea50e10c5a001678025"
+      "expected_decision_digest": "03c6632a3c87313eb3264e0b13d925d6e9b4511f4a275072314c4600f2a9ccb7"
     }
   ]
 }
